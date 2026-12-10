@@ -18,8 +18,14 @@ ARQUITETURA DE SOFTWARE × ARQUITETURA DE MODELO (regra central do prompt-atuali
     - de MODELO (topologia interna da rede): camadas, ramos, blocos, fusão, atenção/cross-attention,
       Q-Former, backbone, projetor, adapter, cabeças, encoders/decoders da rede...
     - AMBÍGUOS: "módulos", "componentes", "estágios" sem indicação de sistema ou de rede.
-  IC8 (arquitetura de SISTEMA descrita) exige componentes de sistema; componentes de modelo não contam.
+  IC8 (arquitetura no nível do sistema): componentes com RESPONSABILIDADES DISTINTAS (pelo menos 2
+  componentes de sistema diferentes) E as INTERAÇÕES entre eles (verbo de interação numa frase que
+  cita componente de sistema), ou um LLM/MLLM que orquestra ferramentas/modelos. Componentes de modelo
+  não contam. Nesta etapa só há texto (diagramas ficam para a leitura completa).
+  Componentes de sistema sem interações, ou um só componente: IC8 indecidível -> maybe (não NIC8).
   Contribuição restrita à arquitetura de modelo é EC1, mesmo chamada de "architecture" ou "framework".
+  Exceção a EC1: modelo com a organização do SISTEMA em volta descrita (IC8), qualquer que seja o nome
+  que os autores dão à contribuição ("model", "framework", "system"...).
   Só componentes ambíguos: não dá para saber se são do sistema ou da rede -> maybe.
 
 AS REGRAS, NA ORDEM
@@ -30,8 +36,11 @@ AS REGRAS, NA ORDEM
            compara arquiteturas, frameworks ou paradigmas (revisão de domínio de aplicação -> EC2)
   5. NIC1  benchmark/dataset, avaliação, segurança ou técnica estreita, quando NÃO propõe sistema
   6. EC5   proposta só conceitual, sem implementação, resultados nem validação
-  7. B, C, D, E  "yes" quando o arquétipo se aplica e a arquitetura de SISTEMA está descrita (IC8)
-  8. EC1, EC2, NIC8  exclusões, nesta ordem (EC1 inclui arquitetura de modelo)
+  7. B, C, D, E  "yes" quando o arquétipo se aplica e a arquitetura de SISTEMA está descrita (IC8);
+           métricas/framework de avaliação só com IC8; C exige framework/plataforma/pipeline/sistema
+           (declarado ou no título) ou engenharia; E aceita modelo multimodal com o sistema em volta
+  8. EC1, EC2, NIC8  exclusões, nesta ordem (EC1 inclui arquitetura de modelo; NIC8 só sem nenhum
+           componente nem organização)
   9. M     plausível, mas um critério obrigatório não pôde ser decidido
 
 ENTRADA
@@ -438,6 +447,19 @@ COMPONENTE_MODELO = rx(
     r"gnns?|vision transformers?|vits?)\b")
 # Componentes AMBÍGUOS: não dá para saber se são do sistema ou internos da rede
 COMPONENTE_AMBIGUO = rx(r"\b(modules?|components?|stages?|units?|sub-?systems?|parts|phases?)\b")
+# INTERAÇÕES entre componentes (procuradas numa frase que cita componente de sistema)
+INTERACAO = rx(
+    r"\b(then|subsequently|finally|next|feeds?|fed|feeding|pass(es|ed|ing)?|forward(s|ed|ing)?|rout(e|es|ed|ing)|"
+    r"interact\w*|collaborat(e|es|ed|ing|ion)|communicat\w*|coordinat(e|es|ed|ing|ion)|orchestrat(e|es|ed|ing|ion)|"
+    r"connect\w*|integrat\w*|combin\w*|"
+    r"loops?|iterativ\w*|delegat\w*|dispatch(es|ed|ing)?|sequential\w*|hierarch\w*|in parallel|feedback|"
+    r"call(s|ed|ing)?|invok\w*|quer(y|ies|ied|ying)|send(s|ing)?|sent|receiv\w*|retriev(e|es|ed|ing)|return(s|ed|ing)?|"
+    r"exchang\w*|shar(e|es|ed|ing)|guid(e|es|ed|ing)|supervis(e|es|ed|ing|ion)|control(s|led|ling)|manag(e|es|ed|ing)|"
+    r"direct(s|ed|ing)|trigger\w*|assign\w*|select(s|ed|ing)?|plan(s|ned)?|us(e|es|ed|ing)|"
+    r"leverag\w*|employ\w*|equip\w*|augment\w*|interfac(e|es|ed|ing) with|work(s|ing)? together|"
+    r"message passing|pipeline|workflow|flow(s|ing)?)\b")
+# "evaluation framework": framework de avaliação, que o prompt aceita em C se houver IC8
+FW_AVALIACAO = rx(r"\b(evaluation|benchmarking|assessment) (framework|pipeline|platform|toolkit)s?\b")
 # a declaração "architecture" só é arquitetura de SISTEMA com componentes de sistema
 ESTILO_ARQUITETURAL = rx(r"\b(layered|microservices?|client-server|event-driven|service-oriented|soa|"
                          r"pipe-and-filter|blackboard|publish-subscribe|pub/sub|plug-?in architecture|"
@@ -640,9 +662,19 @@ def extrair(titulo, resumo, idioma=""):
     # o LLM/MLLM orquestra ferramentas ou modelos (B: "orquestração"); o prompt-atualizado não exige
     # palavras de execução nem verbo de proposta
     s["orq"] = bool(frase_controlador(a)) and bool(FERRAMENTAS_INVOCADAS.search(a))
-    # IC8: a arquitetura de SISTEMA está descrita (componentes de sistema e a organização entre eles)
-    s["ic8"] = s["sistema_n"] >= 2 or (s["sistema_n"] >= 1 and s["fluxo"]) or s["orq"] or \
-        (s["padrao_titulo"] and s["sistema_n"] >= 1)
+    # interações: verbo de interação numa frase (do título ou do resumo) que cita componente de sistema
+    s["interacao"], s["interacao_ev"] = False, ""
+    if sistema:
+        comp_frase = [COMPONENTE_SISTEMA, COMPONENTE_AGENTE] + ([ENCODER_MODALIDADE] if encoders else []) + \
+            ([rx(r"\bagents?\b")] if agente_llm else []) + ([RAG_DE_VERDADE] if s["rag_verdade"] else [])
+        for frase in re.split(r"(?<=[.!?;])\s+", t_ag):
+            if any(r.search(frase) for r in comp_frase) and INTERACAO.search(frase):
+                s["interacao"], s["interacao_ev"] = True, trecho(INTERACAO, frase, 40)
+                break
+    # IC8: componentes com responsabilidades distintas (>= 2 componentes de sistema diferentes) E as
+    # interações entre eles; ou LLM/MLLM que orquestra (invoca) ferramentas/modelos
+    s["ic8"] = (s["sistema_n"] >= 2 and s["interacao"]) or s["orq"]
+    s["fw_avaliacao"] = bool(FW_AVALIACAO.search(ta))
     # contribuição restrita à arquitetura de MODELO: só componentes internos da rede
     s["so_modelo"] = s["sistema_n"] == 0 and not s["orq"] and bool(modelo)
     return s
@@ -742,9 +774,11 @@ def classificar(titulo, resumo, idioma=""):
     fw_de_treino = (s["decl_fw_tecnica"] or s["tecnica_fw_titulo"]) and not s["decl_fw"]
     so_modelo = s["so_modelo"]
 
-    # 7. B, C, D, E: arquétipo + arquitetura de SISTEMA descrita (IC8) + nenhum EC1
-    sem_ec1 = not (modelo_treinado or treino_domina or fw_de_treino or so_modelo)
-    if s["ic8"] and sem_ec1:
+    # 7. B, C, D, E: arquétipo + arquitetura de SISTEMA descrita (IC8).
+    # Exceção a EC1: com a organização do sistema descrita (IC8), o nome que os autores dão à contribuição
+    # não importa e detalhes internos da rede não impedem a inclusão. Continua EC1 o rótulo "framework" para
+    # procedimento de TREINO; framework de avaliação entra em C quando há IC8.
+    if s["ic8"] and not (fw_de_treino and not s["fw_avaliacao"]):
         # B: agentes LLM/MLLM ou orquestração
         if s["agente_llm"] or s["orq"]:
             ev = (f"LLM orquestrador que invoca {trecho(FERRAMENTAS_INVOCADAS, s['a'])}" if s["orq"] and not
@@ -752,10 +786,11 @@ def classificar(titulo, resumo, idioma=""):
             return resultado("yes", "B", ics(s, ["IC1", "IC8"]), [],
                              f"Sistema baseado em agentes/orquestração: {ev}, com componentes de sistema "
                              f"({s['sistema_ev']}).")
-        # C: framework/plataforma/pipeline/arquitetura de sistema multimodal ou baseado em LLM
-        declarado = s["decl_fw"] or s["fw_titulo"]
-        if declarado and (s["llm_estrito"] or s["engenharia"] or s["estilo"] or
-                          SISTEMA_C.search(s["decl_obj"] + " " + s["t"])) and (s["mm_fraco"] or s["llm_estrito"]):
+        # C: framework/plataforma/pipeline/arquitetura de sistema (ou de avaliação) multimodal ou baseado em LLM
+        declarado = s["decl_fw"] or s["fw_titulo"] or s["fw_avaliacao"]
+        if (declarado or s["engenharia"] or s["estilo"]) and \
+                (s["llm_estrito"] or s["engenharia"] or s["estilo"] or SISTEMA_C.search(s["decl_obj"] + " " + s["t"])) \
+                and (s["mm_fraco"] or s["llm_estrito"]):
             return resultado("yes", "C", ics(s, ["IC1", "IC8"]), [],
                              f"Framework/sistema declarado: {s['decl_ev'] or trecho(FRAMEWORK_TITULO, s['t'])}, "
                              f"com componentes de sistema ({s['sistema_ev']}).")
@@ -764,23 +799,26 @@ def classificar(titulo, resumo, idioma=""):
             return resultado("yes", "D", ics(s, ["IC1", "IC8", "IC9"]), [],
                              f"RAG com entrada não textual e saída em texto "
                              f"({trecho(RAG_DE_VERDADE, s['ta'])}), com componentes de sistema ({s['sistema_ev']}).")
-        # E: framework/sistema multimodal com a estrutura do SISTEMA descrita
-        if declarado and s["mm_forte"]:
+        # E: framework/sistema multimodal com a estrutura do SISTEMA descrita; vale também para modelo
+        # multimodal com o sistema em volta descrito (o nome dado pelos autores não importa)
+        if s["mm_forte"]:
+            nome = s["decl_ev"] or trecho(FRAMEWORK_TITULO, s["t"]) or "modelo multimodal com o sistema em volta"
             return resultado("yes", "E", ics(s, ["IC1", "IC8"]), [],
-                             f"Framework/sistema multimodal: {s['decl_ev'] or trecho(FRAMEWORK_TITULO, s['t'])}, "
-                             f"com componentes de sistema ({s['sistema_ev']}).")
+                             f"Sistema multimodal: {nome}, com componentes de sistema ({s['sistema_ev']}) "
+                             f"que interagem ({s['interacao_ev']}).")
 
     # 8. Exclusões EC1, EC2, NIC8
-    if not cand_a:
+    if not cand_a and not s["ic8"]:
         motivo = ""
         if so_modelo and (propoe or s["decl_modelo"] or s["mm_fraco"]):
             motivo = (f"só arquitetura de modelo ({s['modelo_ev']}), sem componentes de sistema"
                       + (", mesmo declarada como framework/sistema/arquitetura" if propoe else ""))
         elif fw_de_treino:
-            motivo = "o “framework” é um procedimento de treino/avaliação"
-        elif treino_domina:
+            motivo = ("o “framework” é um procedimento de avaliação, sem arquitetura de sistema descrita"
+                      if s["fw_avaliacao"] else "o “framework” é um procedimento de treino")
+        elif treino_domina and not s["sistema_n"]:
             motivo = f"vocabulário de treino domina o resumo ({', '.join(s['tecnica'][:5])})"
-        elif modelo_treinado:
+        elif modelo_treinado and not s["sistema_n"]:
             motivo = f"apresentado como rede/modelo/método com treino/rede ({trecho(DECLARA_MODELO, s['a'], 70)})"
         elif not s["mm_forte"] and not s["llm"] and not s["agente_n"] and not s["sistema_n"]:
             motivo = "uma só modalidade, sem LLM nem agentes"
@@ -810,12 +848,16 @@ def classificar(titulo, resumo, idioma=""):
                          "(IC8/EC1 indecidíveis).")
     if s["ic8"]:
         return resultado("maybe", "M", ics(s, extras), [],
-                         f"Descreve componentes de sistema ({s['sistema_ev']}), mas não fica claro o arquétipo "
-                         "(framework/sistema declarado, agentes ou RAG multimodal).")
+                         f"Descreve componentes de sistema ({s['sistema_ev']}) e suas interações, mas não fica claro "
+                         "o arquétipo (framework/sistema, agentes ou RAG multimodal).")
+    if s["sistema_n"] >= 2:
+        return resultado("maybe", "M", ics(s, extras), [],
+                         f"Nomeia componentes de sistema ({s['sistema_ev']}), mas não descreve as interações entre "
+                         "eles (IC8 indecidível nesta etapa; podem estar no texto completo ou em diagrama).")
     if s["sistema_n"] == 1:
         return resultado("maybe", "M", ics(s, extras), [],
-                         f"Cita um componente de sistema ({s['sistema_ev']}), mas não a organização entre "
-                         "componentes (IC8 indecidível).")
+                         f"Cita um só componente de sistema ({s['sistema_ev']}): não dá para ver componentes com "
+                         "responsabilidades distintas e suas interações (IC8 indecidível).")
     return resultado("maybe", "M", ics(s, extras), [],
                      "Não dá para decidir pelo título e resumo se há arquitetura de sistema (IC8) nem motivo "
                      "claro de exclusão.")

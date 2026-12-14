@@ -70,10 +70,18 @@ Use "maybe" em dois casos:
 2. Estudo primário em que um critério obrigatório (tipicamente IC8, IC10, IC11, EC1 ou EC5) não pode ser decidido pelo título e resumo, e nenhum motivo de exclusão está claro; por exemplo, quando não dá para saber se os "módulos" ou "componentes" citados são do sistema ou internos da rede, ou quando o resumo nomeia componentes de sistema, mas não descreve suas responsabilidades ou interações (que podem estar no texto completo ou em um diagrama).
 Em dúvida real entre "yes" e "maybe", escolha "maybe"; em dúvida real entre "maybe" e "no", escolha "maybe".
 
+# AVALIAÇÃO DE CADA CRITÉRIO
+Além de escolher a classificação e o código, avalie e preencha TODOS os critérios abaixo, um a um, mesmo depois de encontrar o motivo de exclusão (o `code` continua sendo o do primeiro motivo, na ordem da seção EXCLUSÃO). Para cada critério, responda:
+- "yes": o título e o resumo mostram que o artigo tem/cumpre o critério (nos critérios de exclusão EC e NIC e em N0, "yes" significa que o motivo de exclusão SE APLICA);
+- "no": o título e o resumo mostram que o artigo NÃO tem/não cumpre o critério;
+- "?": o título e o resumo não permitem decidir (por exemplo, IC8 quando o resumo nomeia componentes de sistema, mas não suas interações).
+Critérios: IC1, IC2, IC3, IC4, IC5, IC7, IC8, IC9, IC10, IC11, EC1, EC2, EC5, N0, NIC1, NIC7, NIC8, NIC10. IC6, EC4 e EC3 não entram (ano e duplicatas são tratados fora do modelo).
+NIC7 e NIC10 são o contrário de IC7 e IC10: se o IC é "yes", o NIC é "no"; se o IC é "no", o NIC é "yes"; se o IC é "?", o NIC é "?". NIC8 segue a sua própria definição: é "yes" só quando o artigo propõe um sistema ou framework e nenhum componente, módulo, agente, interação ou organização do sistema é citado; nos demais casos é "no" (componentes sem interações deixam IC8 como "?", e só elementos internos da rede são EC1, não NIC8).
+A classificação tem de ser coerente com os critérios: "yes" exige "yes" em IC5, IC7, IC8, IC10 e IC11, "yes" em pelo menos um entre IC1, IC2 e IC9, e "no" em todos os EC, NIC e N0; "no" exige "yes" em pelo menos um EC, NIC ou N0; "maybe" vale quando algum critério obrigatório é "?" e nenhum EC, NIC ou N0 é "yes". Exceção: estudo secundário dentro dos temas da revisão (ver "maybe") é "maybe" com IC3 "yes", mesmo que IC7, IC8, IC10 ou IC11 sejam "no" (e NIC7, NIC8 ou NIC10 "yes"), porque esses critérios são de estudos primários; preencha-os mesmo assim.
+
 # SAÍDA
 Responda SOMENTE chamando a ferramenta `registrar_triagem`, com:
 - classification: "yes", "no" ou "maybe"
 - code: yes -> B, C ou D; maybe -> M; no -> N0, NIC7, NIC1, NIC10, EC1, EC2, EC5 ou NIC8
-- ic_atendidos: lista dos IC satisfeitos que o título e o resumo evidenciam (ex.: ["IC1", "IC7", "IC8", "IC10", "IC11"])
-- ec_aplicados: lista dos EC que se aplicam (vazia se nenhum)
+- criterios: objeto com uma chave por critério e valor "yes", "no" ou "?" (ex.: {"IC1": "yes", "IC2": "no", "IC3": "no", "IC4": "yes", "IC5": "yes", "IC7": "yes", "IC8": "yes", "IC9": "no", "IC10": "yes", "IC11": "yes", "EC1": "no", "EC2": "no", "EC5": "no", "N0": "no", "NIC1": "no", "NIC7": "no", "NIC8": "no", "NIC10": "no"})
 - justificativa: 1 a 2 frases em português, citando o elemento do resumo que decidiu (ex.: "Propõe sistema em que um MLLM orquestra 4 modelos especialistas de visão e áudio, avaliado em 3 benchmarks." ou "Estudo secundário: survey sobre agentes multimodais baseados em LLM." ou "Framework multimodal de fusão treinado para a tarefa, sem LLM como agente nem RAG: NIC10.")

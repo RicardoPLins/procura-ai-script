@@ -42,6 +42,10 @@ SAÍDA (padrão: <entrada>_triagem_criterioso.csv; use -o para outro nome)
   Todas as colunas originais e, no fim:
     duplicado_de, abstract_classification, abstract_code, abstract_ic, abstract_ec,
     abstract_justificativa, final_classification, criterios_decisivos
+  e uma coluna por critério (IC1, IC2, IC3, IC4, IC5, IC7, IC8, IC9, IC10, IC11, EC1, EC2, EC5,
+  N0, NIC1, NIC7, NIC8, NIC10) com "yes", "no" ou "?" (indecidível pelo título e resumo). Todos os
+  critérios são avaliados, mesmo depois do motivo de exclusão; nos EC, NIC e N0, "yes" quer dizer
+  que o motivo de exclusão se aplica. abstract_ic e abstract_ec listam os IC e EC com "yes".
 
 USO
   python3 triagem-criterioso.py planilha.csv --simular
@@ -64,6 +68,9 @@ MIN_RESUMO = 50           # caracteres; abaixo disso o resumo é considerado aus
 MAX_TECNICA = 3           # mais de 3 termos distintos de técnica de ML: vocabulário de treino domina
 NIC1_MIN_ABS = 3          # NIC1: termos distintos de segurança/técnica estreita no resumo (sem estar no título)
 
+# uma coluna por critério, com "yes", "no" ou "?" (prompt-criterioso.md, AVALIAÇÃO DE CADA CRITÉRIO)
+CRITERIOS = ["IC1", "IC2", "IC3", "IC4", "IC5", "IC7", "IC8", "IC9", "IC10", "IC11",
+             "EC1", "EC2", "EC5", "N0", "NIC1", "NIC7", "NIC8", "NIC10"]
 COLUNAS_NOVAS = ["duplicado_de", "abstract_classification", "abstract_code", "abstract_ic",
                  "abstract_ec", "abstract_justificativa", "final_classification", "criterios_decisivos"]
 
@@ -721,12 +728,129 @@ def nucleo_ev(s):
     return f"pipeline RAG ({trecho(RAG_DE_VERDADE, s['ta'])})"
 
 
+def sinais_ec1(s):
+    """Motivo de EC1 (modelo de ML puro / procedimento de treino / arquitetura de modelo), ou ""."""
+    modelo_treinado = s["decl_modelo"] and not s["decl_fw"] and s["treino_rede"] and not s["sem_treino"]
+    treino_domina = len(s["tecnica"]) > MAX_TECNICA and not s["decl_fw"]
+    fw_de_treino = (s["decl_fw_tecnica"] or s["tecnica_fw_titulo"]) and not s["decl_fw"]
+    if s["ic8"]:
+        return "o “framework” é um procedimento de treino" if fw_de_treino and not s["fw_avaliacao"] else ""
+    if s["so_modelo"]:
+        return (f"só arquitetura de modelo ({s['modelo_ev']}), sem componentes de sistema"
+                + (", mesmo declarada como framework/sistema/arquitetura" if s["propoe_sistema"] else ""))
+    if fw_de_treino:
+        return ("o “framework” é um procedimento de avaliação, sem arquitetura de sistema descrita"
+                if s["fw_avaliacao"] else "o “framework” é um procedimento de treino")
+    if treino_domina and not s["sistema_n"]:
+        return f"vocabulário de treino domina o resumo ({', '.join(s['tecnica'][:5])})"
+    if modelo_treinado and not s["sistema_n"]:
+        return f"apresentado como rede/modelo/método com treino/rede ({trecho(DECLARA_MODELO, s['a'], 70)})"
+    return ""
+
+
+def tema_secundario(s):
+    return s["mm_forte"] or s["mm_titulo"] or s["llm_titulo"] or s["agente_titulo"] or \
+        s["cognitivo_titulo"] or s["padrao_titulo"] or s["llm_estrito"]
+
+
+def revisao_de_dominio(s):
+    return s["dominio_titulo"] and not (s["tema_arq_titulo"] or s["padrao_titulo"] or s["mm_titulo"] or
+                                        s["llm_titulo"] or s["agente_titulo"])
+
+
+def avaliar_criterios(s):
+    """Cada critério do protocolo com "yes", "no" ou "?" ("?" = o título e o resumo não permitem decidir).
+    Nos critérios de exclusão (EC, NIC, N0), "yes" significa que o motivo de exclusão se aplica."""
+    yn = lambda v: "yes" if v else "no"
+    c = {}
+    cand_a, _ = estudo_secundario(s)
+    sec_tema = cand_a and tema_secundario(s) and not revisao_de_dominio(s)
+    livro = bool(LIVRO.search(s["ta"]))
+    nao_artigo = (not s["t"]) or bool(NAO_ARTIGO.search(s["t"])) or livro
+    sem_llm_agente = not (s["llm_estrito"] or s["agente_n"] or s["agente_titulo"])
+
+    # inclusão
+    if s["mm_nao_comp"] or not s["mm_fraco"]:
+        c["IC7"] = "no"
+    else:
+        c["IC7"] = "yes" if s["mm_forte"] else "?"
+    if s["ic8"]:
+        c["IC8"] = "yes"
+    else:
+        c["IC8"] = "no" if (s["sistema_n"] == 0 and not s["ambiguo"]) else "?"
+    if s["ic10"]:
+        c["IC10"] = "yes"
+    else:
+        c["IC10"] = "no" if (s["ic8"] or sem_llm_agente) else "?"
+    if s["ic11"]:
+        c["IC11"] = "yes"
+    else:
+        c["IC11"] = "no" if (cand_a or (s["ic8"] and s["ic10"]) or s["avaliacao"]) else "?"
+    if (s["ic8"] and s["mm_forte"]) or (sec_tema and s["org_a"]):
+        c["IC1"] = "yes"
+    elif c["IC7"] == "no" or s["so_modelo"] or (not cand_a and s["sistema_n"] == 0 and not s["ambiguo"]):
+        c["IC1"] = "no"
+    else:
+        c["IC1"] = "?"
+    c["IC2"] = yn(s["engenharia"] or s["estilo"])
+    c["IC3"] = yn(sec_tema)
+    c["IC4"] = yn(not nao_artigo)
+    c["IC5"] = yn(s["ingles"])
+    if s["rag_verdade"] and s["nao_texto"] and s["saida_texto"]:
+        c["IC9"] = "yes"
+    else:
+        c["IC9"] = "no" if (not s["rag_verdade"] and s["rag_n"] == 0) else "?"
+
+    # exclusão
+    c["N0"] = yn(s["n0"] or livro)
+    c["NIC7"] = {"yes": "no", "no": "yes", "?": "?"}[c["IC7"]]
+    c["NIC10"] = {"yes": "no", "no": "yes", "?": "?"}[c["IC10"]]
+    c["NIC8"] = yn(s["propoe_sistema"] and not s["ic8"] and s["sistema_n"] == 0 and not s["modelo"] and not s["ambiguo"] and
+                   not s["fluxo"] and not cand_a)
+    if sec_tema:
+        c["NIC1"] = "no"
+    else:
+        c["NIC1"] = yn((cand_a and not revisao_de_dominio(s)) or s["seguranca"] or
+                       (s["dataset_principal"] and not (s["propoe_sistema"] and s["ic8"] and s["ic10"])) or
+                       (s["estreita"] and not (s["ic8"] and s["ic10"] and s["ic11"])) or
+                       (s["avaliacao"] and not s["ic11"]))
+    if cand_a:
+        c["EC1"] = "no"
+    elif sinais_ec1(s):
+        c["EC1"] = "yes"
+    else:
+        c["EC1"] = "?" if (not s["ic8"] and s["sistema_n"] == 0 and s["ambiguo"]) else "no"
+    c["EC2"] = yn((cand_a and revisao_de_dominio(s)) or
+                  (not cand_a and s["ic8"] and s["ic10"] and not s["ic11"]) or
+                  (not cand_a and s["dominio_titulo"] and s["dominio_n"] >= 2 and not s["ic11"] and
+                   not s["sistema_n"] and not s["ambiguo"]))
+    c["EC5"] = yn(s["conceitual"] and not s["validacao"] and not s["execucao_ou_resultado"] and not cand_a)
+    return {k: c[k] for k in CRITERIOS}
+
+
 def classificar(titulo, resumo, idioma=""):
     s = extrair(titulo, resumo, idioma)
+    idioma = (idioma or "").strip().lower()
+    s["ingles"] = bool(s["t"]) and not nao_ingles(s["t"]) and not (idioma and not idioma.startswith("en"))
     # IC10 (núcleo): LLM/MLLM como agente ou orquestrador, ou pipeline RAG
     s["ic10"] = s["agente_llm"] or s["orq"] or s["rag_verdade"]
     # IC11 (proposta própria): o artigo propõe/apresenta o seu próprio sistema
     s["ic11"] = s["propoe_sistema"] or s["orq"] or bool(PROPOSTA_PROPRIA.search(s["a"])) or s["agente_titulo"]
+    r = decidir(s)
+    r["criterios"] = avaliar_criterios(s)
+    if not s["tem_resumo"] and r["classification"] == "maybe":
+        # resumo ausente/truncado e sem exclusão clara pelo título: o título sozinho não permite decidir
+        # os critérios ("?"), exceto N0, IC4, IC5 e o que o título já mostra como cumprido
+        for k, v in r["criterios"].items():
+            if k not in ("N0", "IC4", "IC5") and v == ("no" if k.startswith("IC") else "yes"):
+                r["criterios"][k] = "?"
+    # IC atendidos e EC aplicados saem da avaliação de cada critério
+    r["ic"] = [k for k, v in r["criterios"].items() if k.startswith("IC") and v == "yes"]
+    r["ec"] = [k for k, v in r["criterios"].items() if k.startswith("EC") and v == "yes"]
+    return r
+
+
+def decidir(s):
 
     # 1. N0 (inclui livro ou capítulo de livro)
     if s["n0"]:
@@ -751,10 +875,8 @@ def classificar(titulo, resumo, idioma=""):
     # 4. estudo secundário: nunca "yes"; maybe se o tema é multimodal/agentes/LLM/paradigmas, senão "no"
     cand_a, ev_a = estudo_secundario(s)
     if cand_a:
-        tema_a = s["mm_forte"] or s["mm_titulo"] or s["llm_titulo"] or s["agente_titulo"] or \
-            s["cognitivo_titulo"] or s["padrao_titulo"] or s["llm_estrito"]
-        if s["dominio_titulo"] and not (s["tema_arq_titulo"] or s["padrao_titulo"] or s["mm_titulo"] or
-                                        s["llm_titulo"] or s["agente_titulo"]):
+        tema_a = tema_secundario(s)
+        if revisao_de_dominio(s):
             return resultado("no", "EC2", ics(s, ["IC3"]), ["EC2"],
                              f"Estudo secundário: revisão de um domínio de aplicação ({trecho(DOMINIO, s['t'])}), "
                              f"com a IA como ferramenta, sem foco arquitetural.")
@@ -797,9 +919,6 @@ def classificar(titulo, resumo, idioma=""):
         return resultado("no", "EC5", ics(s), ["EC5"], f"Proposta só conceitual ({trecho(CONCEITUAL, s['a'])}), "
                                                        f"sem implementação nem validação.")
 
-    # sinais de EC1 (modelo de ML puro / procedimento de treino / arquitetura de modelo)
-    modelo_treinado = s["decl_modelo"] and not s["decl_fw"] and s["treino_rede"] and not s["sem_treino"]
-    treino_domina = len(s["tecnica"]) > MAX_TECNICA and not s["decl_fw"]
     fw_de_treino = (s["decl_fw_tecnica"] or s["tecnica_fw_titulo"]) and not s["decl_fw"]
 
     # 9. yes: estudo primário com IC7 (duas ou mais modalidades), IC8, IC10 e IC11, sem EC1/EC2/EC5
@@ -827,23 +946,9 @@ def classificar(titulo, resumo, idioma=""):
                          f"que interagem ({s['interacao_ev']}).")
 
     # 10. Exclusões EC1, EC2, NIC8
-    if not s["ic8"]:
-        motivo = ""
-        if s["so_modelo"]:
-            motivo = (f"só arquitetura de modelo ({s['modelo_ev']}), sem componentes de sistema"
-                      + (", mesmo declarada como framework/sistema/arquitetura" if s["propoe_sistema"] else ""))
-        elif fw_de_treino:
-            motivo = ("o “framework” é um procedimento de avaliação, sem arquitetura de sistema descrita"
-                      if s["fw_avaliacao"] else "o “framework” é um procedimento de treino")
-        elif treino_domina and not s["sistema_n"]:
-            motivo = f"vocabulário de treino domina o resumo ({', '.join(s['tecnica'][:5])})"
-        elif modelo_treinado and not s["sistema_n"]:
-            motivo = f"apresentado como rede/modelo/método com treino/rede ({trecho(DECLARA_MODELO, s['a'], 70)})"
-        if motivo:
-            return resultado("no", "EC1", ics(s), ["EC1"], f"Modelo de ML sem contribuição de sistema: {motivo}.")
-    elif fw_de_treino and not s["fw_avaliacao"]:
-        return resultado("no", "EC1", ics(s), ["EC1"], "Modelo de ML sem contribuição de sistema: o “framework” "
-                                                       "é um procedimento de treino.")
+    motivo = sinais_ec1(s)
+    if motivo:
+        return resultado("no", "EC1", ics(s), ["EC1"], f"Modelo de ML sem contribuição de sistema: {motivo}.")
 
     if s["ic8"] and s["ic10"] and not s["ic11"]:
         return resultado("no", "EC2", ics(s), ["EC2"], f"Usa {nucleo_ev(s)} existente como ferramenta, sem propor "
@@ -952,7 +1057,7 @@ def main():
     if args.titulo is not None:
         r = classificar(args.titulo, args.resumo)
         print(f"{r['classification']} | {r['code']} | IC: {';'.join(r['ic'])} | EC: {';'.join(r['ec'])}\n"
-              f"{r['justificativa']}")
+              f"{r['justificativa']}\n" + " ".join(f"{k}={v}" for k, v in r["criterios"].items()))
         return
     if not args.entrada:
         ap.error("informe a planilha de entrada (ou --titulo para testar um artigo)")
@@ -1002,7 +1107,7 @@ def main():
     contagem = Counter()
     with open(saida, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f, delimiter=sep, lineterminator="\n")
-        w.writerow(colunas + COLUNAS_NOVAS)
+        w.writerow(colunas + COLUNAS_NOVAS + CRITERIOS)
         for n, linha in enumerate(linhas):
             if args.so_avaliados and n not in aval:
                 continue
@@ -1013,6 +1118,7 @@ def main():
                 vals = [r["classification"], r["code"], ";".join(r["ic"]), ";".join(r["ec"]),
                         r["justificativa"], r["classification"]]
                 crit = criterios_decisivos(r["classification"], r["code"], r["ic"], r["ec"])
+                cols_crit = [r["criterios"][k] for k in CRITERIOS]
             elif n in sel and dup:
                 vals = ["no", "EC3", "", "EC3", f"Duplicata de {dup}.", "no"]
                 crit = criterios_decisivos("no", "EC3", [], ["EC3"])
@@ -1022,7 +1128,7 @@ def main():
                 vals, crit = ["", "", "", "", "", "no" if i_cls is not None else ""], ""
             if n in sel and vals[0]:
                 contagem[(vals[0], vals[1])] += 1
-            w.writerow(linha + [dup] + vals + [crit])
+            w.writerow(linha + [dup] + vals + [crit] + (cols_crit if n in respostas else [""] * len(CRITERIOS)))
 
     print("\nResultado:", file=sys.stderr)
     for cls in ("yes", "maybe", "no"):
